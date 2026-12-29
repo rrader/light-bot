@@ -35,12 +35,26 @@ def test_is_device_online_matches_sn():
     assert ecoflow_plug_monitor.is_device_online(devices, "UNKNOWN") is None
 
 
+def test_sign_ecoflow_request_with_params():
+    sig_no_params = ecoflow_plug_monitor.sign_ecoflow_request("ak", "sk", "123456", "1000")
+    sig_with_params = ecoflow_plug_monitor.sign_ecoflow_request(
+        "ak", "sk", "123456", "1000", params={"sn": "PLUG1"}
+    )
+    assert len(sig_no_params) == 64
+    assert len(sig_with_params) == 64
+    assert sig_no_params != sig_with_params
+
+
 def test_run_once_posts_to_light_bot_when_confirmed():
     mon = ecoflow_plug_monitor.DebouncedMonitor(offline_threshold=2, online_threshold=1)
     with patch.object(
         ecoflow_plug_monitor,
         "fetch_ecoflow_devices",
         return_value=[{"sn": "PLUG1", "online": 1}],
+    ), patch.object(
+        ecoflow_plug_monitor,
+        "fetch_ecoflow_voltage",
+        return_value=231.5,
     ), patch.object(ecoflow_plug_monitor, "post_light_bot_status") as mock_post:
         res = ecoflow_plug_monitor.run_once(
             access_key="ak",
@@ -60,6 +74,7 @@ def test_run_once_posts_to_light_bot_when_confirmed():
         status="on",
         location="home",
         source="Yegor",
+        voltage=231.5,
     )
 
 

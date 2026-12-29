@@ -34,9 +34,20 @@ def _handle_signal(signum: int, _frame: Any) -> None:
     _STOP = True
 
 
-def sign_ecoflow_request(access_key: str, secret_key: str, nonce: str, timestamp: str) -> str:
-    """Compute EcoFlow Open API HMAC-SHA256 signature for header-only GET requests."""
-    sign_str = f"accessKey={access_key}&nonce={nonce}&timestamp={timestamp}"
+def sign_ecoflow_request(
+    access_key: str,
+    secret_key: str,
+    nonce: str,
+    timestamp: str,
+    params: Optional[Dict[str, str]] = None,
+) -> str:
+    """Compute EcoFlow Open API HMAC-SHA256 signature for GET requests."""
+    parts = []
+    if params:
+        for key in sorted(params.keys()):
+            parts.append(f"{key}={params[key]}")
+    parts.append(f"accessKey={access_key}&nonce={nonce}&timestamp={timestamp}")
+    sign_str = "&".join(parts)
     return hmac.new(
         secret_key.encode("utf-8"),
         sign_str.encode("utf-8"),
@@ -44,18 +55,23 @@ def sign_ecoflow_request(access_key: str, secret_key: str, nonce: str, timestamp
     ).hexdigest()
 
 
-def fetch_ecoflow_devices(
+def _ecoflow_get(
+    path: str,
     access_key: str,
     secret_key: str,
     host: str = "https://api-e.ecoflow.com",
+    params: Optional[Dict[str, str]] = None,
     timeout: int = 10,
-) -> List[Dict[str, Any]]:
-    """Fetch bound EcoFlow devices from /iot-open/sign/device/list."""
+) -> Any:
+    """Perform a signed GET request to EcoFlow Open API."""
     nonce = str(random.randint(100000, 999999))
     timestamp = str(int(time.time() * 1000))
-    sign = sign_ecoflow_request(access_key, secret_key, nonce, timestamp)
+    sign = sign_ecoflow_request(access_key, secret_key, nonce, timestamp, params=params)
 
-    url = f"{host.rstrip('/')}/iot-open/sign/device/list"
+    query = ""
+    if params:
+        query = "?" + "&".join(f"{k}={params[k]}" for k in sorted(params.keys()))
+    url = f"{host.rstrip('/')}{path}{query}"
     req = urllib.request.Request(
         url,
         headers={
@@ -72,10 +88,47 @@ def fetch_ecoflow_devices(
     code = str(payload.get("code", ""))
     if code != "0":
         raise RuntimeError(f"EcoFlow API error code={code}: {payload.get('message')}")
-    data = payload.get("data")
+    return payload.get("data")
+
+
+def fetch_ecoflow_devices(
+    access_key: str,
+    secret_key: str,
+    host: str = "https://api-e.ecoflow.com",
+    timeout: int = 10,
+) -> List[Dict[str, Any]]:
+    """Fetch bound EcoFlow devices from /iot-open/sign/device/list."""
+    data = _ecoflow_get("/iot-open/sign/device/list", access_key, secret_key, host=host, timeout=timeout)
     if not isinstance(data, list):
         raise RuntimeError(f"Unexpected EcoFlow API data payload: {type(data).__name__}")
     return data
+
+
+def fetch_ecoflow_voltage(
+    access_key: str,
+    secret_key: str,
+    device_sn: str,
+    host: str = "https://api-e.ecoflow.com",
+    timeout: int = 10,
+) -> Optional[float]:
+    """Read live grid voltage (2_1.volt) for an EcoFlow Smart Plug via quota/all."""
+    data = _ecoflow_get(
+        "/iot-open/sign/device/quota/all",
+        access_key,
+        secret_key,
+        host=host,
+        params={"sn": device_sn},
+        timeout=timeout,
+    )
+    if not isinstance(data, dict):
+        return None
+    raw_volt = data.get("2_1.volt")
+    if raw_volt is None:
+        return None
+    try:
+        return float(raw_volt)
+    except (ValueError, TypeError):
+        return None
 
 
 def is_device_online(devices: List[Dict[str, Any]], target_sn: str) -> Optional[bool]:
@@ -92,14 +145,18 @@ def post_light_bot_status(
     status: str,
     location: str,
     source: str,
+    voltage: Optional[float] = None,
     timeout: int = 10,
 ) -> None:
     """Send power status update to Light Bot."""
-    body = json.dumps({
+    payload: Dict[str, Any] = {
         "location": location,
         "status": status,
         "source": source,
-    }).encode("utf-8")
+    }
+    if voltage is not None:
+        payload["voltage"] = voltage
+    body = json.dumps(payload).encode("utf-8")
     req = urllib.request.Request(
         url,
         data=body,
@@ -156,10 +213,18 @@ def run_once(
         return None
 
     status = monitor.update(online)
+    voltage: Optional[float] = None
+    if online and status == "on":
+        try:
+            voltage = fetch_ecoflow_voltage(access_key, secret_key, device_sn, host=host)
+        except Exception as exc:
+            logger.warning("Failed to read voltage for SN=%s: %s", device_sn, exc)
+
     logger.info(
-        "EcoFlow SN=%s online=%s (streaks on=%d off=%d) -> confirmed=%s",
+        "EcoFlow SN=%s online=%s voltage=%s (streaks on=%d off=%d) -> confirmed=%s",
         device_sn,
         online,
+        voltage,
         monitor.online_streak,
         monitor.offline_streak,
         status,
@@ -171,6 +236,7 @@ def run_once(
             status=status,
             location=location,
             source=source,
+            voltage=voltage,
         )
     return status
 
