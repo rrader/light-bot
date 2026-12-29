@@ -2,7 +2,7 @@ import importlib.util
 from pathlib import Path
 from unittest.mock import patch
 
-_SCRIPT_PATH = Path(__file__).resolve().parent.parent / "scripts" / "ecoflow_plug_monitor.py"
+_SCRIPT_PATH = Path(__file__).resolve().parent.parent / "ecoflow-sidecar" / "ecoflow_plug_monitor.py"
 _SPEC = importlib.util.spec_from_file_location("ecoflow_plug_monitor", _SCRIPT_PATH)
 ecoflow_plug_monitor = importlib.util.module_from_spec(_SPEC)
 assert _SPEC and _SPEC.loader

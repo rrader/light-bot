@@ -205,6 +205,7 @@ docker logs light-bot --tail 100 -f
 1. **Мережа `services_default`**: Контейнер `light-bot` повинен бути підключений до спільної мережі Docker Compose, щоб Caddy міг проксіювати запити з `https://light.rmn.pp.ua` на внутрішній порт `light-bot:5000`.
 2. **Томи даних (Data Mount)**: Обов'язково монтується `/root/services/light-bot/data:/data`. Там зберігаються база `light_bot.db`, хеш-файли розкладів та watchdog-файли. Без цього при перезапуску втрачається історія та виникає спам повторними сповіщеннями в Telegram.
 3. **Заборона ізольованого запуску**: Ніколи не виконувати `docker compose up -d` виключно всередині `/root/services/light-bot/` без контексту кореневого compose — це створить відокремлену мережу `light-bot_default`, що призведе до `502 Bad Gateway` у Caddy.
+4. **EcoFlow Smart Plug Sidecar (`ecoflow-sidecar/`):** Контейнер `light-bot-ecoflow-sidecar` (монтує `/root/services/light-bot/ecoflow-sidecar:/app/ecoflow-sidecar:ro`, запускає `ecoflow_plug_monitor.py`) для резервного моніторингу через розшарену розетку EcoFlow (`source="Yegor"`). Якщо не задано `ECOFLOW_ACCESS_KEY` / `ECOFLOW_SECRET_KEY` / `ECOFLOW_DEVICE_SN`, працює вхолосту. **Сувора заборона:** лише перевіряти `online`/`offline` через `/iot-open/sign/device/list`, ніколи не перемикати стан розетки.
 
 ---
 

@@ -45,6 +45,7 @@ Light Bot is a distributed power status monitoring system that tracks host avail
 - `src/light_bot/formatters/power_status_formatter.py` - Formats power status change messages
 - `monitor.sh` - UDR monitoring script (Kyiv)
 - `scripts/monitor_keenetic.sh` - Keenetic monitoring script (Vinnytsia)
+- `ecoflow-sidecar/ecoflow_plug_monitor.py` - Read-only EcoFlow Smart Plug sidecar monitor (checks online/offline status only; toggling plug state is strictly forbidden, see `ecoflow-sidecar/AGENTS.md`)
 - `config.py` - Environment variable management and location/group configurations
 - `tests/` - Comprehensive unit tests
 
