@@ -31,6 +31,8 @@ UNSTABLE_FREQUENT_COOLDOWN_SECONDS = int(os.getenv('UNSTABLE_FREQUENT_COOLDOWN_S
 UNSTABLE_STABILIZATION_SECONDS = int(os.getenv('UNSTABLE_STABILIZATION_SECONDS', '3600'))
 # Delay in seconds to wait before sending Telegram alert for 'off' status (filters transient sub-minute glitches)
 OUTAGE_NOTIFICATION_DELAY_SECONDS = int(os.getenv('OUTAGE_NOTIFICATION_DELAY_SECONDS', '40'))
+# Freshness TTL for per-source quorum aggregation (seconds)
+SOURCE_STALE_SECONDS = int(os.getenv('SOURCE_STALE_SECONDS', '300'))
 
 # Home Assistant Webhook Configuration
 HA_WEBHOOK_URL = os.getenv('HA_WEBHOOK_URL')

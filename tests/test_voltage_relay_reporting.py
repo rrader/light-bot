@@ -10,7 +10,10 @@ def client():
     """Create Flask test client"""
     with patch('light_bot.core.server.telegram_bot') as mock_bot:
         mock_bot.send_message = AsyncMock(return_value=True)
-        from light_bot.core.server import app
+        from light_bot.core.server import app, stats_service
+        with stats_service._get_conn() as conn:
+            conn.execute('DELETE FROM source_states')
+            conn.commit()
         app.config['TESTING'] = True
         with app.test_client() as client:
             yield client

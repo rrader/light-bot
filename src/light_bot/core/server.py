@@ -18,7 +18,7 @@ from light_bot.config import (
     get_location_config, HA_WEBHOOK_URL, UNSTABLE_NOTIFICATION_DELAY_SECONDS,
     OUTAGE_NOTIFICATION_DELAY_SECONDS, UNSTABLE_FREQUENT_THRESHOLD,
     UNSTABLE_FREQUENT_WINDOW_SECONDS, UNSTABLE_FREQUENT_COOLDOWN_SECONDS,
-    UNSTABLE_STABILIZATION_SECONDS
+    UNSTABLE_STABILIZATION_SECONDS, SOURCE_STALE_SECONDS
 )
 from light_bot.core.schedule_tools import find_next_outage
 from light_bot.services.stats_service import StatsService
@@ -461,6 +461,65 @@ def _parse_power_request(data: dict):
     return resolved_status, voltage, source, before_relay, after_relay, None
 
 
+_location_locks: dict[str, threading.Lock] = {}
+_location_locks_guard = threading.Lock()
+_STATUS_QUORUM_RANK = {'on': 2, 'unstable': 1, 'off': 0}
+
+
+def _get_location_lock(location_id: str) -> threading.Lock:
+    with _location_locks_guard:
+        lock = _location_locks.get(location_id)
+        if lock is None:
+            lock = threading.Lock()
+            _location_locks[location_id] = lock
+        return lock
+
+
+def _resolve_quorum_state(
+    fresh_states: list[dict],
+    incoming_status: str,
+    incoming_source: Optional[str],
+    incoming_voltage: Optional[float],
+    incoming_before_relay: Optional[bool],
+    incoming_after_relay: Optional[bool],
+):
+    """
+    Any-ON quorum across fresh sources:
+    - 'on' if any fresh source reports 'on'
+    - 'unstable' if none report 'on' and at least one reports 'unstable'
+    - 'off' only if all fresh sources report 'off'
+    """
+    if not fresh_states:
+        return (
+            incoming_status,
+            incoming_voltage,
+            incoming_source,
+            incoming_before_relay,
+            incoming_after_relay,
+        )
+
+    best_rank = max(_STATUS_QUORUM_RANK.get(s['status'], 0) for s in fresh_states)
+    winners = [s for s in fresh_states if _STATUS_QUORUM_RANK.get(s['status'], 0) == best_rank]
+
+    # Prefer a winning source that carries voltage telemetry (e.g. 'ha'), then most recent update
+    winners.sort(
+        key=lambda s: (
+            1 if s.get('voltage') is not None else 0,
+            s.get('updated_at') or '',
+        ),
+        reverse=True,
+    )
+    rep = winners[0]
+    rep_source = None if rep['source'] == 'default' and incoming_source is None else rep['source']
+    return (
+        rep['status'],
+        rep.get('voltage'),
+        rep_source,
+        rep.get('before_relay'),
+        rep.get('after_relay'),
+    )
+
+
 def _parse_telemetry_timestamp(raw_ts: Optional[str]) -> Optional[datetime]:
     """Parse optional ISO 8601 telemetry_timestamp into TIMEZONE-aware datetime."""
     if not raw_ts or not isinstance(raw_ts, str):
@@ -500,6 +559,36 @@ def _handle_power_status_update(
         return jsonify({'error': f'Unknown location: {location_id}'}), 404
 
     target_file = None if loc.id == 'home' else loc.status_file
+    with _get_location_lock(loc.id):
+        return _handle_power_status_update_locked(
+            loc=loc,
+            target_file=target_file,
+            status=status,
+            is_legacy_post=is_legacy_post,
+            voltage=voltage,
+            source=source,
+            before_relay=before_relay,
+            after_relay=after_relay,
+            voltage_min=voltage_min,
+            voltage_max=voltage_max,
+            telemetry_timestamp=telemetry_timestamp,
+        )
+
+
+def _handle_power_status_update_locked(
+    loc,
+    target_file: Optional[str],
+    status: str,
+    is_legacy_post: bool = False,
+    voltage: Optional[float] = None,
+    source: Optional[str] = None,
+    before_relay: Optional[bool] = None,
+    after_relay: Optional[bool] = None,
+    voltage_min: Optional[float] = None,
+    voltage_max: Optional[float] = None,
+    telemetry_timestamp: Optional[datetime] = None,
+):
+    """Locked implementation of power status update for a location."""
     now_ts = _now()
     reading_ts = telemetry_timestamp or now_ts
 
@@ -514,6 +603,44 @@ def _handle_power_status_update(
         voltage_min=voltage_min,
         voltage_max=voltage_max
     )
+
+    # Update per-source state and reject out-of-order stale telemetry for the same source
+    if hasattr(stats_service, 'upsert_source_state') and hasattr(stats_service, 'get_fresh_source_states'):
+        accepted = stats_service.upsert_source_state(
+            location=loc.id,
+            source=source,
+            status=status,
+            updated_at=now_ts,
+            voltage=voltage,
+            before_relay=before_relay,
+            after_relay=after_relay,
+            telemetry_timestamp=telemetry_timestamp,
+        )
+        if not accepted:
+            current_status = read_power_status(target_file)
+            cur_str = current_status.get('status', status) if current_status else status
+            resp = {
+                'status': 'success',
+                'power_status': cur_str,
+                'status_changed': False,
+                'notification_sent': False,
+                'ignored_stale': True,
+            }
+            if not is_legacy_post:
+                resp['location'] = loc.id
+            return jsonify(resp), 200
+
+        fresh_states = stats_service.get_fresh_source_states(
+            loc.id, now_ts, SOURCE_STALE_SECONDS
+        )
+        status, voltage, source, before_relay, after_relay = _resolve_quorum_state(
+            fresh_states,
+            status,
+            source,
+            voltage,
+            before_relay,
+            after_relay,
+        )
 
     # Check if status actually changed
     current_status = read_power_status(target_file)

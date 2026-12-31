@@ -74,6 +74,20 @@ class StatsService:
                 ''')
 
                 cursor.execute('''
+                    CREATE TABLE IF NOT EXISTS source_states (
+                        location TEXT NOT NULL,
+                        source TEXT NOT NULL,
+                        status TEXT NOT NULL,
+                        voltage REAL,
+                        before_relay INTEGER,
+                        after_relay INTEGER,
+                        telemetry_timestamp TEXT,
+                        updated_at TEXT NOT NULL,
+                        PRIMARY KEY (location, source)
+                    )
+                ''')
+
+                cursor.execute('''
                     CREATE TABLE IF NOT EXISTS schedule_history (
                         id INTEGER PRIMARY KEY AUTOINCREMENT,
                         group_id TEXT NOT NULL,
@@ -319,6 +333,116 @@ class StatsService:
                 conn.commit()
         except Exception as e:
             logger.error(f"Failed to record voltage reading: {e}")
+
+    @staticmethod
+    def _parse_iso_dt(raw: Optional[str]) -> Optional[datetime]:
+        if not raw:
+            return None
+        s = raw.strip()
+        if s.endswith('Z'):
+            s = s[:-1] + '+00:00'
+        try:
+            return datetime.fromisoformat(s)
+        except (ValueError, TypeError):
+            return None
+
+    def upsert_source_state(
+        self,
+        location: str,
+        source: Optional[str],
+        status: str,
+        updated_at: datetime,
+        voltage: Optional[float] = None,
+        before_relay: Optional[bool] = None,
+        after_relay: Optional[bool] = None,
+        telemetry_timestamp: Optional[datetime] = None,
+    ) -> bool:
+        """Upsert latest state for (location, source). Returns False if telemetry_timestamp is older than stored."""
+        source_key = (source or 'default').strip() or 'default'
+        before_int = None if before_relay is None else (1 if before_relay else 0)
+        after_int = None if after_relay is None else (1 if after_relay else 0)
+        telemetry_str = telemetry_timestamp.isoformat() if telemetry_timestamp else None
+        updated_str = updated_at.isoformat()
+
+        try:
+            with self._get_conn() as conn:
+                cursor = conn.cursor()
+                if telemetry_timestamp is not None:
+                    cursor.execute(
+                        'SELECT telemetry_timestamp FROM source_states WHERE location = ? AND source = ?',
+                        (location, source_key),
+                    )
+                    row = cursor.fetchone()
+                    if row and row[0]:
+                        existing_dt = self._parse_iso_dt(row[0])
+                        if existing_dt is not None:
+                            inc = telemetry_timestamp
+                            if inc.tzinfo is None and existing_dt.tzinfo is not None:
+                                inc = inc.replace(tzinfo=existing_dt.tzinfo)
+                            elif inc.tzinfo is not None and existing_dt.tzinfo is None:
+                                existing_dt = existing_dt.replace(tzinfo=inc.tzinfo)
+                            if inc < existing_dt:
+                                logger.info(
+                                    f"Ignoring stale telemetry_timestamp for ({location}, {source_key}): "
+                                    f"{telemetry_str} < {row[0]}"
+                                )
+                                return False
+
+                cursor.execute(
+                    '''INSERT INTO source_states
+                       (location, source, status, voltage, before_relay, after_relay, telemetry_timestamp, updated_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                       ON CONFLICT(location, source) DO UPDATE SET
+                         status = excluded.status,
+                         voltage = excluded.voltage,
+                         before_relay = excluded.before_relay,
+                         after_relay = excluded.after_relay,
+                         telemetry_timestamp = COALESCE(excluded.telemetry_timestamp, source_states.telemetry_timestamp),
+                         updated_at = excluded.updated_at''',
+                    (location, source_key, status, voltage, before_int, after_int, telemetry_str, updated_str),
+                )
+                conn.commit()
+                return True
+        except Exception as e:
+            logger.error(f"Failed to upsert source state for ({location}, {source_key}): {e}")
+            return True
+
+    def get_fresh_source_states(
+        self, location: str, now_ts: datetime, ttl_seconds: int
+    ) -> List[Dict[str, Any]]:
+        """Return source states for location whose updated_at is within ttl_seconds of now_ts."""
+        results: List[Dict[str, Any]] = []
+        try:
+            with self._get_conn() as conn:
+                conn.row_factory = sqlite3.Row
+                rows = conn.execute(
+                    '''SELECT source, status, voltage, before_relay, after_relay, telemetry_timestamp, updated_at
+                       FROM source_states WHERE location = ?''',
+                    (location,),
+                ).fetchall()
+            for row in rows:
+                updated_dt = self._parse_iso_dt(row['updated_at'])
+                if updated_dt is None:
+                    continue
+                ref_now = now_ts
+                if updated_dt.tzinfo is None and ref_now.tzinfo is not None:
+                    updated_dt = updated_dt.replace(tzinfo=ref_now.tzinfo)
+                elif updated_dt.tzinfo is not None and ref_now.tzinfo is None:
+                    ref_now = ref_now.replace(tzinfo=updated_dt.tzinfo)
+                age = (ref_now - updated_dt).total_seconds()
+                if age <= ttl_seconds:
+                    results.append({
+                        'source': row['source'],
+                        'status': row['status'],
+                        'voltage': row['voltage'],
+                        'before_relay': None if row['before_relay'] is None else bool(row['before_relay']),
+                        'after_relay': None if row['after_relay'] is None else bool(row['after_relay']),
+                        'telemetry_timestamp': row['telemetry_timestamp'],
+                        'updated_at': row['updated_at'],
+                    })
+        except Exception as e:
+            logger.error(f"Failed to read fresh source states for {location}: {e}")
+        return results
 
     def save_pending_stabilization_alert(
         self, location: str, recovery_timestamp: datetime, due_timestamp: datetime,
