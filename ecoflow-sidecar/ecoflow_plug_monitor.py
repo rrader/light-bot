@@ -179,7 +179,7 @@ def main() -> int:
     parser.add_argument(
         "--offline-debounce",
         type=int,
-        default=int(os.getenv("OFFLINE_DEBOUNCE_COUNT", "1")),
+        default=int(os.getenv("OFFLINE_DEBOUNCE_COUNT", "3")),
     )
     parser.add_argument(
         "--online-debounce",

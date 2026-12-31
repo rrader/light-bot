@@ -24,4 +24,4 @@
 - `ECOFLOW_STATUS_URL` — URL Google Apps Script (`.../exec`), що повертає JSON зі статусом розетки.
 - `API_TOKEN` — Bearer-токен `light-bot`.
 - `LIGHT_BOT_LOCATION` (за замовчуванням `home`), `LIGHT_BOT_SOURCE` (за замовчуванням `Yegor`).
-- `POLL_INTERVAL_SECONDS` (за замовчуванням `60`), `OFFLINE_DEBOUNCE_COUNT` (`1`), `ONLINE_DEBOUNCE_COUNT` (`1`).
+- `POLL_INTERVAL_SECONDS` (за замовчуванням `60`), `OFFLINE_DEBOUNCE_COUNT` (`3`), `ONLINE_DEBOUNCE_COUNT` (`1`).
