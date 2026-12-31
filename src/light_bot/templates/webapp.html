@@ -755,7 +755,6 @@
                 <span class="separator" id="relaySeparatorAfter" style="display: none;">•</span>
                 <span class="pill" id="updatedPill">Оновлено: <b id="updatedVal">щойно</b></span>
             </div>
-            <div class="sources-row" id="sourcesRow" style="display: none;"></div>
 
             <!-- 2-Track visual timeline bar -->
             <div class="timeline-section">
@@ -819,7 +818,7 @@
             </div>
 
             <div class="uptime-section" id="uptimeSection" style="display: none;">
-                <div class="uptime-title">Статистика доступності</div>
+                <div class="uptime-title">Наявність світла</div>
                 <div class="uptime-grid">
                     <div class="uptime-card">
                         <div class="uptime-period">24 години</div>
@@ -837,11 +836,6 @@
                         <div class="uptime-sub" id="uptime30dSub">--</div>
                     </div>
                 </div>
-            </div>
-
-            <div class="footer-links">
-                <a href="/radiator" id="radiatorLink">🌡️ Батарея</a>
-                <a href="/docs">API</a>
             </div>
         </div>
 
@@ -1479,10 +1473,6 @@
             if (sepBefore) sepBefore.style.display = hasVoltage ? '' : 'none';
             if (sepAfter) sepAfter.style.display = hasRelayTelemetry ? '' : 'none';
 
-            renderSources(statusInfo);
-            const radiatorLink = document.getElementById('radiatorLink');
-            if (radiatorLink) radiatorLink.style.display = isHome ? '' : 'none';
-
             if (hasRelayTelemetry) {
                 const relayEl = document.getElementById('relayVal');
                 if (statusInfo.after_relay) {
@@ -1503,47 +1493,6 @@
             // Timeline is rendered once after the selected date and history are normalized.
         }
 
-        function formatRelativeShort(isoStr) {
-            if (!isoStr) return '';
-            const dt = new Date(isoStr);
-            if (isNaN(dt.getTime())) return '';
-            const sec = Math.max(0, Math.floor((Date.now() - dt.getTime()) / 1000));
-            if (sec < 60) return 'щойно';
-            const mins = Math.floor(sec / 60);
-            if (mins < 60) return `${mins} хв`;
-            const hrs = Math.floor(mins / 60);
-            if (hrs < 24) return `${hrs} год`;
-            return `${Math.floor(hrs / 24)} дн`;
-        }
-
-        function renderSources(statusInfo) {
-            const row = document.getElementById('sourcesRow');
-            if (!row) return;
-            const sources = Array.isArray(statusInfo.sources) ? statusInfo.sources : [];
-            if (sources.length === 0) {
-                if (statusInfo.source) {
-                    const st = (statusInfo.status || 'unknown').toLowerCase();
-                    const dotClass = ['on', 'unstable', 'off'].includes(st) ? st : 'stale';
-                    row.innerHTML = `<span class="source-chip"><span class="source-dot ${dotClass}"></span>Джерело: <b>${escapeHtml(statusInfo.source)}</b></span>`;
-                    row.style.display = 'flex';
-                } else {
-                    row.style.display = 'none';
-                }
-                return;
-            }
-            const labelMap = { on: 'є', unstable: 'нестаб.', off: 'нема' };
-            row.innerHTML = sources.map(s => {
-                const fresh = Boolean(s.fresh);
-                const st = (s.status || '').toLowerCase();
-                const dotClass = fresh ? (['on', 'unstable', 'off'].includes(st) ? st : 'stale') : 'stale';
-                const age = formatRelativeShort(s.telemetry_timestamp || s.updated_at);
-                const stateLabel = fresh ? (labelMap[st] || st) : 'не в мережі';
-                const extra = age ? ` · ${age}` : '';
-                return `<span class="source-chip${fresh ? '' : ' stale'}"><span class="source-dot ${dotClass}"></span><b>${escapeHtml(s.source)}</b>: ${stateLabel}${extra}</span>`;
-            }).join('');
-            row.style.display = 'flex';
-        }
-
         function renderUptimeStats(statsData) {
             const secEl = document.getElementById('uptimeSection');
             if (!secEl || !statsData) return;
@@ -1558,17 +1507,14 @@
                 const subEl = document.getElementById(p.subId);
                 if (!entry || !pctEl || !subEl) return;
                 const offSec = Math.min(p.totalSec, Math.max(0, Number(entry.duration?.seconds || 0)));
-                const uptime = ((p.totalSec - offSec) / p.totalSec) * 100;
+                const onSec = Math.max(0, p.totalSec - offSec);
+                const uptime = (onSec / p.totalSec) * 100;
+                const onHours = (onSec / 3600).toFixed(1);
+                const totalHours = Math.round(p.totalSec / 3600);
                 pctEl.textContent = `${uptime.toFixed(1)}%`;
-                const count = Number(entry.count || 0);
-                const human = entry.duration?.human || '0 хв';
-                subEl.textContent = count > 0 ? `${human} (${count})` : 'Без відключень';
+                subEl.textContent = `${onHours} / ${totalHours} год`;
             });
             secEl.style.display = 'flex';
-        }
-
-        function escapeHtml(str) {
-            return String(str).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
         }
 
         function showTimelineTooltip(e, text) {

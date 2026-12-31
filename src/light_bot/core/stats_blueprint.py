@@ -7,10 +7,6 @@ def create_stats_blueprint(stats_service: StatsService):
 
     @bp.route('/')
     def index():
-        return render_template('webapp.html', initial_location='home')
-
-    @bp.route('/stats')
-    def legacy_stats():
         stats = stats_service.get_stats()
         recent_events = stats_service.get_recent_events()
         

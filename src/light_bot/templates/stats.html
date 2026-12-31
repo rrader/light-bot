@@ -63,6 +63,82 @@
             font-weight: bold;
         }
 
+        .status-unstable {
+            color: #d97706;
+            font-weight: bold;
+        }
+
+        .nav-links {
+            display: flex;
+            justify-content: center;
+            gap: 14px;
+            margin-bottom: 18px;
+            font-size: 14px;
+        }
+
+        .nav-links a {
+            color: #0071e3;
+            text-decoration: none;
+            font-weight: 500;
+        }
+
+        .nav-links a:hover {
+            text-decoration: underline;
+        }
+
+        .live-header {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            margin-bottom: 12px;
+        }
+
+        .live-badge {
+            padding: 5px 12px;
+            border-radius: 999px;
+            font-size: 13px;
+            font-weight: 700;
+            color: #fff;
+            background: #86868b;
+        }
+
+        .live-badge.on { background: #34c759; }
+        .live-badge.off { background: #ff3b30; }
+        .live-badge.unstable { background: #f59e0b; }
+
+        .sources-list {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            margin-top: 10px;
+        }
+
+        .source-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            padding: 5px 10px;
+            border-radius: 999px;
+            background: #f5f5f7;
+            border: 1px solid #e5e5ea;
+            font-size: 13px;
+        }
+
+        .source-pill.stale { opacity: 0.6; }
+
+        .source-dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+        }
+
+        .source-dot.on { background: #34c759; }
+        .source-dot.off { background: #ff3b30; }
+        .source-dot.unstable { background: #f59e0b; }
+        .source-dot.stale { background: #8e8e93; }
+
         .stat-value {
             font-weight: bold;
             color: #0071e3;
@@ -101,6 +177,21 @@
 
 <body>
     <h1>Статистика Електроенергії</h1>
+    <div class="nav-links">
+        <a href="/app">Mini App (Київ)</a>
+        <a href="/app/vinnytsia">Mini App (Вінниця)</a>
+        <a href="/radiator">Батарея</a>
+        <a href="/docs">API Docs</a>
+    </div>
+
+    <div class="card">
+        <div class="live-header">
+            <h2 style="margin:0;border:0;padding:0;">Стан та джерела кворуму (Дім)</h2>
+            <span class="live-badge" id="liveBadge">Завантаження…</span>
+        </div>
+        <div id="liveMeta" style="font-size:14px;color:#555;">Отримання телеметрії…</div>
+        <div class="sources-list" id="sourcesList"></div>
+    </div>
 
     <div class="card">
         <h2>Огляд Відключень</h2>
@@ -163,6 +254,8 @@
                 <tr>
                     <th>Час</th>
                     <th>Статус</th>
+                    <th>Джерело</th>
+                    <th>Напруга</th>
                 </tr>
             </thead>
             <tbody>
@@ -172,10 +265,14 @@
                     <td>
                         {% if event.status == 'on' %}
                         <span class="status-on">СВІТЛО Є</span>
+                        {% elif event.status == 'unstable' %}
+                        <span class="status-unstable">НЕСТАБІЛЬНА</span>
                         {% else %}
                         <span class="status-off">СВІТЛА НЕМАЄ</span>
                         {% endif %}
                     </td>
+                    <td>{{ event.source or '—' }}</td>
+                    <td>{{ '%.1f В'|format(event.voltage) if event.voltage is not none else '—' }}</td>
                 </tr>
                 {% endfor %}
             </tbody>
@@ -190,6 +287,8 @@
         document.addEventListener('DOMContentLoaded', () => {
             initChart();
             loadData();
+            loadLiveStatus();
+            setInterval(loadLiveStatus, 15000);
 
             // Time range buttons
             document.querySelectorAll('.btn-time').forEach(btn => {
@@ -211,6 +310,56 @@
                 });
             });
         });
+
+        function formatAge(isoStr) {
+            if (!isoStr) return '';
+            const dt = new Date(isoStr);
+            if (isNaN(dt.getTime())) return '';
+            const sec = Math.max(0, Math.floor((Date.now() - dt.getTime()) / 1000));
+            if (sec < 60) return `${sec} с тому`;
+            const min = Math.floor(sec / 60);
+            if (min < 60) return `${min} хв тому`;
+            const hr = Math.floor(min / 60);
+            if (hr < 24) return `${hr} год тому`;
+            return `${Math.floor(hr / 24)} дн тому`;
+        }
+
+        async function loadLiveStatus() {
+            try {
+                const res = await fetch('/api/power-status/home');
+                if (!res.ok) return;
+                const data = await res.json();
+                const st = (data.status || 'unknown').toLowerCase();
+                const badge = document.getElementById('liveBadge');
+                badge.className = `live-badge ${['on', 'off', 'unstable'].includes(st) ? st : ''}`;
+                badge.textContent = st === 'on' ? 'СВІТЛО Є' : st === 'unstable' ? 'НЕСТАБІЛЬНА' : st === 'off' ? 'НЕМАЄ СВІТЛА' : st.toUpperCase();
+
+                const parts = [`Група ${data.group || '54.1'}`];
+                if (data.source) parts.push(`активне джерело: ${data.source}`);
+                if (data.voltage !== undefined && data.voltage !== null) parts.push(`напруга: ${Number(data.voltage).toFixed(1)} В`);
+                if (data.telemetry_timestamp) parts.push(`телеметрія: ${formatAge(data.telemetry_timestamp)}`);
+                document.getElementById('liveMeta').textContent = parts.join(' • ');
+
+                const list = document.getElementById('sourcesList');
+                const sources = Array.isArray(data.sources) ? data.sources : [];
+                if (sources.length === 0) {
+                    list.innerHTML = '<span style="font-size:13px;color:#86868b;">Ще немає активних записів у кворумі</span>';
+                    return;
+                }
+                const labelMap = { on: 'є', off: 'нема', unstable: 'нестаб.' };
+                list.innerHTML = sources.map(s => {
+                    const fresh = Boolean(s.fresh);
+                    const sst = (s.status || '').toLowerCase();
+                    const dot = fresh ? (['on', 'off', 'unstable'].includes(sst) ? sst : 'stale') : 'stale';
+                    const stateText = fresh ? (labelMap[sst] || sst) : 'stale';
+                    const age = formatAge(s.telemetry_timestamp || s.updated_at);
+                    const volt = s.voltage != null ? ` · ${Number(s.voltage).toFixed(1)} В` : '';
+                    return `<span class="source-pill${fresh ? '' : ' stale'}"><span class="source-dot ${dot}"></span><b>${s.source}</b>: ${stateText}${volt}${age ? ` (${age})` : ''}</span>`;
+                }).join('');
+            } catch (e) {
+                console.error('Error loading live status:', e);
+            }
+        }
 
         let cachedData = [];
 
