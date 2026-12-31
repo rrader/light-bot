@@ -893,8 +893,8 @@ class StatsService:
             logger.error(f"Failed to get recent events: {e}")
             return []
 
-    def get_stats(self) -> Dict:
-        """Calculate statistics for different time windows"""
+    def get_stats(self, location: Optional[str] = None) -> Dict:
+        """Calculate statistics for different time windows, optionally filtered by location."""
         try:
             with self._get_conn() as conn:
                 cursor = conn.cursor()
@@ -905,10 +905,16 @@ class StatsService:
                 query_start = now - timedelta(days=31)
                 
                 # Get events within the query window
-                cursor.execute(
-                    'SELECT timestamp, status FROM power_events WHERE timestamp >= ? ORDER BY timestamp ASC',
-                    (query_start.isoformat(),)
-                )
+                if location:
+                    cursor.execute(
+                        'SELECT timestamp, status FROM power_events WHERE timestamp >= ? AND location = ? ORDER BY timestamp ASC',
+                        (query_start.isoformat(), location)
+                    )
+                else:
+                    cursor.execute(
+                        'SELECT timestamp, status FROM power_events WHERE timestamp >= ? ORDER BY timestamp ASC',
+                        (query_start.isoformat(),)
+                    )
                 rows = cursor.fetchall()
                 
                 windows = {
@@ -1334,12 +1340,5 @@ class StatsService:
             return None
             
     def get_stats_for_group(self, group_id: str) -> Dict:
-        """Calculate statistics for a specific group"""
-        # This is a simplified version. A full implementation would be similar to get_stats but with a WHERE clause.
-        # For now, let's return a placeholder.
-        logger.warning("get_stats_for_group is not fully implemented and returns placeholder data.")
-        return {
-            'last_24h': {'count': 0, 'duration': timedelta(0)},
-            'last_7d': {'count': 0, 'duration': timedelta(0)},
-            'last_30d': {'count': 0, 'duration': timedelta(0)}
-        }
+        """Calculate statistics for a specific group/location."""
+        return self.get_stats(location=group_id)
