@@ -444,6 +444,31 @@ class StatsService:
             logger.error(f"Failed to read fresh source states for {location}: {e}")
         return results
 
+    def get_all_source_states(self, location: str) -> List[Dict[str, Any]]:
+        """Return all stored source states for a location, newest updated_at first."""
+        results: List[Dict[str, Any]] = []
+        try:
+            with self._get_conn() as conn:
+                conn.row_factory = sqlite3.Row
+                rows = conn.execute(
+                    '''SELECT source, status, voltage, before_relay, after_relay, telemetry_timestamp, updated_at
+                       FROM source_states WHERE location = ? ORDER BY updated_at DESC''',
+                    (location,),
+                ).fetchall()
+            for row in rows:
+                results.append({
+                    'source': row['source'],
+                    'status': row['status'],
+                    'voltage': row['voltage'],
+                    'before_relay': None if row['before_relay'] is None else bool(row['before_relay']),
+                    'after_relay': None if row['after_relay'] is None else bool(row['after_relay']),
+                    'telemetry_timestamp': row['telemetry_timestamp'],
+                    'updated_at': row['updated_at'],
+                })
+        except Exception as e:
+            logger.error(f"Failed to read all source states for {location}: {e}")
+        return results
+
     def save_pending_stabilization_alert(
         self, location: str, recovery_timestamp: datetime, due_timestamp: datetime,
         voltage: Optional[float], min_voltage: Optional[float], max_voltage: Optional[float]

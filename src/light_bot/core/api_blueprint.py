@@ -4,11 +4,48 @@ from datetime import datetime, timedelta
 from typing import Optional, Callable
 from flask import Blueprint, jsonify, request, Response
 
-from light_bot.config import LOCATIONS, get_location_config, get_group_config, get_actual_group_number, TIMEZONE
+from light_bot.config import (
+    LOCATIONS,
+    SOURCE_STALE_SECONDS,
+    TIMEZONE,
+    get_actual_group_number,
+    get_group_config,
+    get_location_config,
+)
 from light_bot.formatters.duration_formatter import DurationFormatter
 from light_bot.services.stats_service import StatsService
 
 logger = logging.getLogger(__name__)
+
+
+def _serialize_sources(stats_service: Optional[StatsService], location_id: str) -> list:
+    if not stats_service or not hasattr(stats_service, 'get_all_source_states'):
+        return []
+    now_ts = datetime.now(TIMEZONE)
+    items = []
+    for row in stats_service.get_all_source_states(location_id):
+        fresh = False
+        updated_raw = row.get('updated_at')
+        if updated_raw:
+            try:
+                s = updated_raw.strip()
+                if s.endswith('Z'):
+                    s = s[:-1] + '+00:00'
+                dt = datetime.fromisoformat(s)
+                if dt.tzinfo is None:
+                    dt = TIMEZONE.localize(dt)
+                fresh = (now_ts - dt).total_seconds() <= SOURCE_STALE_SECONDS
+            except (ValueError, TypeError):
+                fresh = False
+        items.append({
+            'source': row['source'],
+            'status': row['status'],
+            'voltage': row.get('voltage'),
+            'telemetry_timestamp': row.get('telemetry_timestamp'),
+            'updated_at': updated_raw,
+            'fresh': fresh,
+        })
+    return items
 
 SWAGGER_HTML = """<!DOCTYPE html>
 <html lang="en">
@@ -566,6 +603,7 @@ def create_api_blueprint(stats_service: StatsService, read_power_status_fn: Call
                 resp_data['after_relay'] = st.get('after_relay')
             if st.get('source') is not None:
                 resp_data['source'] = st.get('source')
+            resp_data['sources'] = _serialize_sources(stats_service, loc_id)
 
             return jsonify(resp_data), 200
         except Exception as e:
@@ -621,6 +659,7 @@ def create_api_blueprint(stats_service: StatsService, read_power_status_fn: Call
                 resp_data['after_relay'] = st.get('after_relay')
             if st.get('source') is not None:
                 resp_data['source'] = st.get('source')
+            resp_data['sources'] = _serialize_sources(stats_service, loc.id)
 
             return jsonify(resp_data), 200
         except Exception as e:

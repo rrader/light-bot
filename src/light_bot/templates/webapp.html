@@ -295,6 +295,116 @@
             opacity: 0.5;
         }
 
+        .sources-row {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 6px;
+        }
+
+        .source-chip {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            padding: 4px 10px;
+            border-radius: 999px;
+            background: var(--stat-bg);
+            border: 1px solid var(--border-color);
+            font-size: 12px;
+            color: var(--text-secondary);
+        }
+
+        .source-chip b {
+            color: var(--text-color);
+            font-weight: 600;
+        }
+
+        .source-chip.stale {
+            opacity: 0.65;
+        }
+
+        .source-dot {
+            width: 7px;
+            height: 7px;
+            border-radius: 50%;
+            flex-shrink: 0;
+        }
+
+        .source-dot.on { background: var(--green); }
+        .source-dot.unstable { background: var(--amber); }
+        .source-dot.off { background: var(--red); }
+        .source-dot.stale { background: #9ca3af; }
+
+        .uptime-section {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            margin-top: 2px;
+        }
+
+        .uptime-title {
+            font-size: 11px;
+            font-weight: 700;
+            letter-spacing: 0.4px;
+            text-transform: uppercase;
+            color: var(--text-secondary);
+            padding: 0 2px;
+        }
+
+        .uptime-grid {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 8px;
+        }
+
+        .uptime-card {
+            background: var(--stat-bg);
+            border: 1px solid var(--border-color);
+            border-radius: 12px;
+            padding: 10px 10px;
+            display: flex;
+            flex-direction: column;
+            gap: 3px;
+        }
+
+        .uptime-period {
+            font-size: 11px;
+            font-weight: 600;
+            color: var(--text-secondary);
+        }
+
+        .uptime-pct {
+            font-size: 17px;
+            font-weight: 800;
+            color: var(--green);
+            line-height: 1.2;
+        }
+
+        .uptime-sub {
+            font-size: 11px;
+            color: var(--text-secondary);
+            line-height: 1.25;
+        }
+
+        .footer-links {
+            display: flex;
+            justify-content: flex-end;
+            gap: 12px;
+            font-size: 12px;
+            padding-top: 2px;
+        }
+
+        .footer-links a {
+            color: var(--text-secondary);
+            text-decoration: none;
+            font-weight: 600;
+        }
+
+        .footer-links a:hover {
+            color: var(--text-color);
+            text-decoration: underline;
+        }
+
         /* Timeline schedule & fact section */
         .timeline-section {
             display: flex;
@@ -639,12 +749,13 @@
 
             <!-- Live Voltage & Telemetry -->
             <div class="telemetry-row">
-                <span class="pill" id="voltagePill">⚡️ Напруга: <b id="voltageVal">-- В</b></span>
+                <span class="pill" id="voltagePill" style="display: none;">⚡️ Напруга: <b id="voltageVal">-- В</b></span>
                 <span class="separator" id="relaySeparatorBefore" style="display: none;">•</span>
                 <span class="pill" id="relayPill" style="display: none;">Реле: <b id="relayVal">--</b></span>
                 <span class="separator" id="relaySeparatorAfter" style="display: none;">•</span>
                 <span class="pill" id="updatedPill">Оновлено: <b id="updatedVal">щойно</b></span>
             </div>
+            <div class="sources-row" id="sourcesRow" style="display: none;"></div>
 
             <!-- 2-Track visual timeline bar -->
             <div class="timeline-section">
@@ -705,6 +816,32 @@
                     <div class="stat-label">Без світла фактично</div>
                     <div class="stat-value" id="actualOutageVal">--</div>
                 </div>
+            </div>
+
+            <div class="uptime-section" id="uptimeSection" style="display: none;">
+                <div class="uptime-title">Статистика доступності</div>
+                <div class="uptime-grid">
+                    <div class="uptime-card">
+                        <div class="uptime-period">24 години</div>
+                        <div class="uptime-pct" id="uptime24h">--%</div>
+                        <div class="uptime-sub" id="uptime24hSub">--</div>
+                    </div>
+                    <div class="uptime-card">
+                        <div class="uptime-period">7 днів</div>
+                        <div class="uptime-pct" id="uptime7d">--%</div>
+                        <div class="uptime-sub" id="uptime7dSub">--</div>
+                    </div>
+                    <div class="uptime-card">
+                        <div class="uptime-period">30 днів</div>
+                        <div class="uptime-pct" id="uptime30d">--%</div>
+                        <div class="uptime-sub" id="uptime30dSub">--</div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="footer-links">
+                <a href="/radiator" id="radiatorLink">🌡️ Батарея</a>
+                <a href="/docs">API</a>
             </div>
         </div>
 
@@ -1216,9 +1353,18 @@
                     } catch (e) { console.warn('Schedule history unavailable:', e); }
                 }
 
+                if (!window.lastStatsFetch || Date.now() - window.lastStatsFetch >= 60000) {
+                    window.lastStatsFetch = Date.now();
+                    try {
+                        const statsRes = await fetch(`/api/stats?group_id=${currentLocation}`);
+                        if (statsRes.ok) window.cachedStatsData = await statsRes.json();
+                    } catch (e) { console.warn('Stats unavailable:', e); }
+                }
+
                 lastSyncTime = new Date();
                 tickSyncBadge();
                 renderView(statusData, scheduleData, historicalEvents);
+                renderUptimeStats(window.cachedStatsData);
                 window.latestStatus = (statusData.status || 'on').toLowerCase();
                 updateDateControls();
                 renderSelectedDay();
@@ -1316,24 +1462,26 @@
 
             // Voltage & Telemetry
             const voltage = statusInfo.voltage;
-            if (voltage !== undefined && voltage !== null && voltage > 0) {
+            const hasVoltage = voltage !== undefined && voltage !== null && voltage > 0;
+            const voltagePill = document.getElementById('voltagePill');
+            voltagePill.style.display = hasVoltage ? '' : 'none';
+            if (hasVoltage) {
                 document.getElementById('voltageVal').textContent = `${voltage.toFixed(1)} В`;
-            } else {
-                document.getElementById('voltageVal').textContent = '-- В';
             }
 
             // Show relay state only when the source provides both relay readings.
             const hasRelayTelemetry = statusInfo.before_relay !== undefined && statusInfo.before_relay !== null &&
                 statusInfo.after_relay !== undefined && statusInfo.after_relay !== null;
             const relayPill = document.getElementById('relayPill');
-            const relaySeparators = [
-                document.getElementById('relaySeparatorBefore'),
-                document.getElementById('relaySeparatorAfter')
-            ];
+            const sepBefore = document.getElementById('relaySeparatorBefore');
+            const sepAfter = document.getElementById('relaySeparatorAfter');
             relayPill.style.display = hasRelayTelemetry ? '' : 'none';
-            relaySeparators.forEach(separator => {
-                separator.style.display = hasRelayTelemetry ? '' : 'none';
-            });
+            if (sepBefore) sepBefore.style.display = hasVoltage ? '' : 'none';
+            if (sepAfter) sepAfter.style.display = hasRelayTelemetry ? '' : 'none';
+
+            renderSources(statusInfo);
+            const radiatorLink = document.getElementById('radiatorLink');
+            if (radiatorLink) radiatorLink.style.display = isHome ? '' : 'none';
 
             if (hasRelayTelemetry) {
                 const relayEl = document.getElementById('relayVal');
@@ -1353,6 +1501,74 @@
             tickSyncBadge();
 
             // Timeline is rendered once after the selected date and history are normalized.
+        }
+
+        function formatRelativeShort(isoStr) {
+            if (!isoStr) return '';
+            const dt = new Date(isoStr);
+            if (isNaN(dt.getTime())) return '';
+            const sec = Math.max(0, Math.floor((Date.now() - dt.getTime()) / 1000));
+            if (sec < 60) return 'щойно';
+            const mins = Math.floor(sec / 60);
+            if (mins < 60) return `${mins} хв`;
+            const hrs = Math.floor(mins / 60);
+            if (hrs < 24) return `${hrs} год`;
+            return `${Math.floor(hrs / 24)} дн`;
+        }
+
+        function renderSources(statusInfo) {
+            const row = document.getElementById('sourcesRow');
+            if (!row) return;
+            const sources = Array.isArray(statusInfo.sources) ? statusInfo.sources : [];
+            if (sources.length === 0) {
+                if (statusInfo.source) {
+                    const st = (statusInfo.status || 'unknown').toLowerCase();
+                    const dotClass = ['on', 'unstable', 'off'].includes(st) ? st : 'stale';
+                    row.innerHTML = `<span class="source-chip"><span class="source-dot ${dotClass}"></span>Джерело: <b>${escapeHtml(statusInfo.source)}</b></span>`;
+                    row.style.display = 'flex';
+                } else {
+                    row.style.display = 'none';
+                }
+                return;
+            }
+            const labelMap = { on: 'є', unstable: 'нестаб.', off: 'нема' };
+            row.innerHTML = sources.map(s => {
+                const fresh = Boolean(s.fresh);
+                const st = (s.status || '').toLowerCase();
+                const dotClass = fresh ? (['on', 'unstable', 'off'].includes(st) ? st : 'stale') : 'stale';
+                const age = formatRelativeShort(s.telemetry_timestamp || s.updated_at);
+                const stateLabel = fresh ? (labelMap[st] || st) : 'не в мережі';
+                const extra = age ? ` · ${age}` : '';
+                return `<span class="source-chip${fresh ? '' : ' stale'}"><span class="source-dot ${dotClass}"></span><b>${escapeHtml(s.source)}</b>: ${stateLabel}${extra}</span>`;
+            }).join('');
+            row.style.display = 'flex';
+        }
+
+        function renderUptimeStats(statsData) {
+            const secEl = document.getElementById('uptimeSection');
+            if (!secEl || !statsData) return;
+            const periods = [
+                { key: 'last_24h', totalSec: 86400, pctId: 'uptime24h', subId: 'uptime24hSub' },
+                { key: 'last_7d', totalSec: 7 * 86400, pctId: 'uptime7d', subId: 'uptime7dSub' },
+                { key: 'last_30d', totalSec: 30 * 86400, pctId: 'uptime30d', subId: 'uptime30dSub' },
+            ];
+            periods.forEach(p => {
+                const entry = statsData[p.key];
+                const pctEl = document.getElementById(p.pctId);
+                const subEl = document.getElementById(p.subId);
+                if (!entry || !pctEl || !subEl) return;
+                const offSec = Math.min(p.totalSec, Math.max(0, Number(entry.duration?.seconds || 0)));
+                const uptime = ((p.totalSec - offSec) / p.totalSec) * 100;
+                pctEl.textContent = `${uptime.toFixed(1)}%`;
+                const count = Number(entry.count || 0);
+                const human = entry.duration?.human || '0 хв';
+                subEl.textContent = count > 0 ? `${human} (${count})` : 'Без відключень';
+            });
+            secEl.style.display = 'flex';
+        }
+
+        function escapeHtml(str) {
+            return String(str).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
         }
 
         function showTimelineTooltip(e, text) {
