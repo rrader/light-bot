@@ -72,6 +72,12 @@ flowchart TD
   - Цей стан придушується менеджером тривог (`UnstableAlertManager`, дебаунс 180 с), тому в Telegram не публікується.
   - Щоб Telegram-повідомлення `🔴 Світло зникло` або `🟢 Світло з'явилося` показувало реальний час, скільки світло було увімкнене/вимкнене (а не 19-20 секунд затримки Zigbee чи бліпу), функції `find_effective_power_on_timestamp` та `find_effective_power_off_timestamp` у `server.py` розмотують історію подій `power_events` назад повз транзитні сплески (`unstable` < 180 с).
   - Стан фактично надісланих у Telegram сповіщень фіксується у таблиці `location_notification_state`.
+- **Багатоджерельний Any-ON кворум (`source_states` + Freshness TTL):**
+  - Мета моніторингу `home` — показувати наявність світла **в будинку загалом**, а не лише в одній квартирі.
+  - Кожне джерело (`ha`, `Yegor`, тощо) зберігає свій останній стан у таблиці SQLite `source_states` (`(location, source)`), захищеній per-location `threading.Lock` у `_handle_power_status_update`.
+  - Старі/позапорядкові запити з `telemetry_timestamp` меншим за вже збережений для цього `(location, source)` ігноруються (`ignored_stale: true`).
+  - Свіжими вважаються джерела з `updated_at` не старіше `SOURCE_STALE_SECONDS` (за замовчуванням `300` с).
+  - Агрегація по свіжих джерелах має пріоритет **`on > unstable > off`**: будинок вважається `on`, якщо хоча б одне живе джерело каже `on`, і переходить у `off` лише тоді, коли **всі** живі джерела кажуть `off`.
 
 ### Основні сервіси та файли
 - **Точка входу**: `main.py` — запускає веб-сервер Flask та фоновий планувальник розкладів.
@@ -205,7 +211,7 @@ docker logs light-bot --tail 100 -f
 1. **Мережа `services_default`**: Контейнер `light-bot` повинен бути підключений до спільної мережі Docker Compose, щоб Caddy міг проксіювати запити з `https://light.rmn.pp.ua` на внутрішній порт `light-bot:5000`.
 2. **Томи даних (Data Mount)**: Обов'язково монтується `/root/services/light-bot/data:/data`. Там зберігаються база `light_bot.db`, хеш-файли розкладів та watchdog-файли. Без цього при перезапуску втрачається історія та виникає спам повторними сповіщеннями в Telegram.
 3. **Заборона ізольованого запуску**: Ніколи не виконувати `docker compose up -d` виключно всередині `/root/services/light-bot/` без контексту кореневого compose — це створить відокремлену мережу `light-bot_default`, що призведе до `502 Bad Gateway` у Caddy.
-4. **EcoFlow Smart Plug Sidecar (`ecoflow-sidecar/`):** Контейнер `light-bot-ecoflow-sidecar` (монтує `/root/services/light-bot/ecoflow-sidecar:/app/ecoflow-sidecar:ro`, запускає `ecoflow_plug_monitor.py`) для резервного моніторингу через розшарену розетку EcoFlow (`source="Yegor"`). Якщо не задано `ECOFLOW_ACCESS_KEY` / `ECOFLOW_SECRET_KEY` / `ECOFLOW_DEVICE_SN`, працює вхолосту. **Сувора заборона:** лише перевіряти `online`/`offline` через `/iot-open/sign/device/list`, ніколи не перемикати стан розетки.
+4. **EcoFlow Smart Plug Sidecar (`ecoflow-sidecar/`):** Контейнер `light-bot-ecoflow-sidecar` (монтує `/root/services/light-bot/ecoflow-sidecar:/app/ecoflow-sidecar:ro`, запускає `ecoflow_plug_monitor.py`) для резервного моніторингу через Google Apps Script endpoint Єгора (`ECOFLOW_STATUS_URL`, `source="Yegor"`). Опитує URL раз на `60` с з переходом за редиректами, очікує JSON `{"status": "on" | "off" | "unknown", "telemetry_timestamp": "..."}`, при `unknown` зберігає попередній стан без POST, передає `telemetry_timestamp` у `/power-status` і використовує `OFFLINE_DEBOUNCE_COUNT=10` (за замовчуванням) для фільтрації флапів. Якщо не задано `ECOFLOW_STATUS_URL` або `API_TOKEN`, працює вхолосту. **Сувора заборона:** лише перевіряти статус через `GET`, ніколи не перемикати стан розетки.
 
 ---
 
@@ -213,7 +219,7 @@ docker logs light-bot --tail 100 -f
 
 ```bash
 # Запуск юніт-тестів у репозиторії
-pytest tests/ -v
+PYTHONPATH=src python3 -m pytest tests/ -v
 
 # Тестування публічного API blueprint та Swagger
 pytest tests/test_api_blueprint.py -v
