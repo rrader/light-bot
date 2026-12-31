@@ -461,6 +461,24 @@ def _parse_power_request(data: dict):
     return resolved_status, voltage, source, before_relay, after_relay, None
 
 
+def _parse_telemetry_timestamp(raw_ts: Optional[str]) -> Optional[datetime]:
+    """Parse optional ISO 8601 telemetry_timestamp into TIMEZONE-aware datetime."""
+    if not raw_ts or not isinstance(raw_ts, str):
+        return None
+    s = raw_ts.strip()
+    if not s:
+        return None
+    if s.endswith('Z'):
+        s = s[:-1] + '+00:00'
+    try:
+        dt = datetime.fromisoformat(s)
+        if dt.tzinfo is None:
+            return TIMEZONE.localize(dt)
+        return dt.astimezone(TIMEZONE)
+    except (ValueError, TypeError):
+        return None
+
+
 def _handle_power_status_update(
     status: str,
     location_id: Optional[str] = None,
@@ -470,7 +488,8 @@ def _handle_power_status_update(
     before_relay: Optional[bool] = None,
     after_relay: Optional[bool] = None,
     voltage_min: Optional[float] = None,
-    voltage_max: Optional[float] = None
+    voltage_max: Optional[float] = None,
+    telemetry_timestamp: Optional[datetime] = None,
 ):
     """Internal helper to process power status update for any location."""
     if status not in ['on', 'off', 'unstable']:
@@ -482,10 +501,11 @@ def _handle_power_status_update(
 
     target_file = None if loc.id == 'home' else loc.status_file
     now_ts = _now()
+    reading_ts = telemetry_timestamp or now_ts
 
     # Record telemetry reading to voltage_readings table
     stats_service.record_reading(
-        timestamp=now_ts,
+        timestamp=reading_ts,
         location=loc.id,
         voltage=voltage,
         before_relay=before_relay,
@@ -913,6 +933,7 @@ def update_power_status():
 
         loc_id = data.get('location')
         is_legacy = (loc_id is None or loc_id.lower() == 'home')
+        telemetry_ts = _parse_telemetry_timestamp(data.get('telemetry_timestamp'))
 
         return _handle_power_status_update(
             resolved_status,
@@ -923,7 +944,8 @@ def update_power_status():
             before_relay=before_relay,
             after_relay=after_relay,
             voltage_min=voltage_min,
-            voltage_max=voltage_max
+            voltage_max=voltage_max,
+            telemetry_timestamp=telemetry_ts,
         )
 
     except Exception as e:
@@ -969,6 +991,8 @@ def update_location_power_status(location_id: str):
             except (ValueError, TypeError):
                 pass
 
+        telemetry_ts = _parse_telemetry_timestamp(data.get('telemetry_timestamp'))
+
         return _handle_power_status_update(
             resolved_status,
             location_id,
@@ -978,7 +1002,8 @@ def update_location_power_status(location_id: str):
             before_relay=before_relay,
             after_relay=after_relay,
             voltage_min=voltage_min,
-            voltage_max=voltage_max
+            voltage_max=voltage_max,
+            telemetry_timestamp=telemetry_ts,
         )
 
     except Exception as e:
