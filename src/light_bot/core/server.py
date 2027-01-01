@@ -549,6 +549,7 @@ def _handle_power_status_update(
     voltage_min: Optional[float] = None,
     voltage_max: Optional[float] = None,
     telemetry_timestamp: Optional[datetime] = None,
+    event_timestamp: Optional[datetime] = None,
 ):
     """Internal helper to process power status update for any location."""
     if status not in ['on', 'off', 'unstable']:
@@ -572,6 +573,7 @@ def _handle_power_status_update(
             voltage_min=voltage_min,
             voltage_max=voltage_max,
             telemetry_timestamp=telemetry_timestamp,
+            event_timestamp=event_timestamp,
         )
 
 
@@ -587,10 +589,12 @@ def _handle_power_status_update_locked(
     voltage_min: Optional[float] = None,
     voltage_max: Optional[float] = None,
     telemetry_timestamp: Optional[datetime] = None,
+    event_timestamp: Optional[datetime] = None,
 ):
     """Locked implementation of power status update for a location."""
     now_ts = _now()
     reading_ts = telemetry_timestamp or now_ts
+    event_ts = event_timestamp if (event_timestamp and event_timestamp <= now_ts) else now_ts
 
     # Record telemetry reading to voltage_readings table
     stats_service.record_reading(
@@ -650,7 +654,7 @@ def _handle_power_status_update_locked(
     duration_text = None
     if status_changed and current_status.get('timestamp'):
         try:
-            current_timestamp = now_ts
+            current_timestamp = event_ts
             previous_timestamp = current_status['timestamp']
 
             # Ensure both timestamps are timezone-aware
@@ -687,14 +691,14 @@ def _handle_power_status_update_locked(
             before_relay=before_relay,
             after_relay=after_relay,
             source=source,
-            timestamp=now_ts,
+            timestamp=event_ts,
         ):
             return jsonify({'error': 'Failed to write status to file'}), 500
         
         # Record event in DB
         stats_service.record_event(
             status=status,
-            timestamp=now_ts,
+            timestamp=event_ts,
             location=loc.id,
             voltage=voltage,
             source=source,
@@ -728,7 +732,7 @@ def _handle_power_status_update_locked(
     # Only send notification if status changed
     notification_sent = False
     if status_changed:
-        timestamp = now_ts
+        timestamp = event_ts
         loc_display_name = None if loc.id == 'home' else loc.name
         prev_status_str = current_status.get('status', '').lower() if current_status else ''
         was_unstable = (prev_status_str == 'unstable')
@@ -1061,6 +1065,7 @@ def update_power_status():
         loc_id = data.get('location')
         is_legacy = (loc_id is None or loc_id.lower() == 'home')
         telemetry_ts = _parse_telemetry_timestamp(data.get('telemetry_timestamp'))
+        event_ts = _parse_telemetry_timestamp(data.get('event_timestamp'))
 
         return _handle_power_status_update(
             resolved_status,
@@ -1073,6 +1078,7 @@ def update_power_status():
             voltage_min=voltage_min,
             voltage_max=voltage_max,
             telemetry_timestamp=telemetry_ts,
+            event_timestamp=event_ts,
         )
 
     except Exception as e:
@@ -1119,6 +1125,7 @@ def update_location_power_status(location_id: str):
                 pass
 
         telemetry_ts = _parse_telemetry_timestamp(data.get('telemetry_timestamp'))
+        event_ts = _parse_telemetry_timestamp(data.get('event_timestamp'))
 
         return _handle_power_status_update(
             resolved_status,
@@ -1131,6 +1138,7 @@ def update_location_power_status(location_id: str):
             voltage_min=voltage_min,
             voltage_max=voltage_max,
             telemetry_timestamp=telemetry_ts,
+            event_timestamp=event_ts,
         )
 
     except Exception as e:

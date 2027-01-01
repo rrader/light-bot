@@ -40,7 +40,7 @@ def test_run_once_posts_to_light_bot_with_telemetry_timestamp():
             light_bot_url="http://light-bot:5000/power-status",
             api_token="tok",
             location="home",
-            source="Yegor",
+            source="Розетка",
             monitor=mon,
         )
     assert res == "on"
@@ -49,8 +49,9 @@ def test_run_once_posts_to_light_bot_with_telemetry_timestamp():
         api_token="tok",
         status="on",
         location="home",
-        source="Yegor",
+        source="Розетка",
         telemetry_timestamp="2026-12-31T19:33:18+02:00",
+        event_timestamp="2026-12-31T16:10:10+02:00",
         voltage=None,
     )
 

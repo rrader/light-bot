@@ -127,3 +127,39 @@ def test_out_of_order_telemetry_timestamp_ignored(isolated_quorum_env):
         data2 = r2.get_json()
         assert data2.get("ignored_stale") is True
         assert data2["power_status"] == "on"
+
+
+def test_event_timestamp_used_for_status_change_history(isolated_quorum_env):
+    stats, _ = isolated_quorum_env
+    t_now = KYIV_TZ.localize(datetime(2027, 1, 1, 10, 0, 30))
+    client = server.app.test_client()
+
+    with patch.object(server, "_now", return_value=t_now):
+        r1 = _post_status(
+            client,
+            {
+                "location": "home",
+                "source": "Розетка",
+                "status": "on",
+                "event_timestamp": "2027-01-01T09:50:00+02:00",
+                "telemetry_timestamp": "2027-01-01T10:00:30+02:00",
+            },
+        )
+        assert r1.status_code == 200
+        r2 = _post_status(
+            client,
+            {
+                "location": "home",
+                "source": "Розетка",
+                "status": "off",
+                "event_timestamp": "2027-01-01T09:55:00+02:00",
+                "telemetry_timestamp": "2027-01-01T10:00:30+02:00",
+            },
+        )
+        assert r2.status_code == 200
+
+    events = stats.get_recent_events(limit=5, location="home")
+    assert events[0].status == "off"
+    assert events[0].source == "Розетка"
+    assert events[0].timestamp.hour == 9
+    assert events[0].timestamp.minute == 55

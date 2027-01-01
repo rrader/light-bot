@@ -54,6 +54,7 @@ def post_light_bot_status(
     location: str,
     source: str,
     telemetry_timestamp: Optional[str] = None,
+    event_timestamp: Optional[str] = None,
     voltage: Optional[float] = None,
     timeout: int = 10,
 ) -> None:
@@ -65,6 +66,8 @@ def post_light_bot_status(
     }
     if telemetry_timestamp:
         payload["telemetry_timestamp"] = telemetry_timestamp
+    if event_timestamp:
+        payload["event_timestamp"] = event_timestamp
     if voltage is not None:
         payload["voltage"] = voltage
 
@@ -121,6 +124,10 @@ def run_once(
     if telemetry_ts is not None:
         telemetry_ts = str(telemetry_ts).strip() or None
 
+    event_ts = payload.get("timestamp")
+    if event_ts is not None:
+        event_ts = str(event_ts).strip() or None
+
     voltage: Optional[float] = None
     if payload.get("voltage") is not None:
         try:
@@ -156,6 +163,7 @@ def run_once(
             location=location,
             source=source,
             telemetry_timestamp=telemetry_ts,
+            event_timestamp=event_ts,
             voltage=voltage,
         )
     return status
@@ -174,12 +182,12 @@ def main() -> int:
         default=os.getenv("LIGHT_BOT_URL", "http://light-bot:5000/power-status"),
     )
     parser.add_argument("--location", default=os.getenv("LIGHT_BOT_LOCATION", "home"))
-    parser.add_argument("--source", default=os.getenv("LIGHT_BOT_SOURCE", "Yegor"))
+    parser.add_argument("--source", default=os.getenv("LIGHT_BOT_SOURCE", "Розетка"))
     parser.add_argument("--interval", type=int, default=int(os.getenv("POLL_INTERVAL_SECONDS", "60")))
     parser.add_argument(
         "--offline-debounce",
         type=int,
-        default=int(os.getenv("OFFLINE_DEBOUNCE_COUNT", "10")),
+        default=int(os.getenv("OFFLINE_DEBOUNCE_COUNT", "1")),
     )
     parser.add_argument(
         "--online-debounce",
